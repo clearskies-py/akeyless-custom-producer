@@ -5,6 +5,7 @@ from typing import Any, Callable, cast
 
 import clearskies.configs
 import clearskies.exceptions
+from clearskies import loggable
 from clearskies.authentication import Authentication, Authorization, Public
 from clearskies.autodoc.request import Request
 from clearskies.autodoc.response import Response
@@ -15,7 +16,7 @@ from clearskies.input_outputs import InputOutput
 from clearskies.schema import Schema
 
 
-class NoInput(Endpoint):
+class NoInput(Endpoint, loggable.Loggable):
     """
     The necessary endpoints for a custom producer (or rotator) that does not accept any input from the client.
 
@@ -483,24 +484,16 @@ class NoInput(Endpoint):
         except clearskies.exceptions.ClientError as e:
             return input_output.respond(str(e), 400)
 
-        # if we don't have an id_column_name set then we can't revoke.  However, we still have to respond
+        # without an id_column_name or a revoke_callable we can't revoke.  However, we still have to respond
         # with the same list of ids provided by Akeyless
-        if not self.id_column_name:
-            return input_output.respond(
-                {
-                    "revoked": ids,
-                    "message": "",
-                },
-                200,
-            )
-
-        for id in ids:
-            self.di.call_function(
-                self.revoke_callable,
-                **payload,
-                payload=payload,
-                id_to_delete=id,
-            )
+        if self.id_column_name and self.revoke_callable:
+            for id in ids:
+                self.di.call_function(
+                    self.revoke_callable,
+                    **payload,
+                    payload=payload,
+                    id_to_delete=id,
+                )
 
         return input_output.respond(
             {
@@ -516,7 +509,12 @@ class NoInput(Endpoint):
 
         When `rotate_callable` is configured, it is used directly. Otherwise this falls back to a
         create-then-revoke flow: a new credential is created, then the previous one is revoked when
-        `revoke_callable` is available.
+        `revoke_callable` is available.  The payload must then contain the `id_column_name` value of the
+        old credential, or the request is rejected before anything is created.
+
+        Revoking the old credential is best effort: if it fails after the new credential was created, the
+        error is logged and the new payload is still returned, so the new credential is not lost.  The old
+        credential may then still be active, so alert on that log message and clean it up by hand.
 
         Example rotate callable:
 
@@ -552,6 +550,19 @@ class NoInput(Endpoint):
             )
 
         # otherwise we have to create/revoke
+        if not self.create_callable:
+            raise clearskies.exceptions.ClientError(
+                "Rotation is not available because neither rotate_callable nor create_callable is configured."
+            )
+
+        old_id = None
+        if self.revoke_callable:
+            old_id = payload.get(self.id_column_name)
+            if old_id is None:
+                raise clearskies.exceptions.ClientError(
+                    f"Cannot rotate: the payload has no '{self.id_column_name}' value, so the old credential can't be revoked."
+                )
+
         new_payload = self.di.call_function(
             self.create_callable,
             **payload,
@@ -559,14 +570,22 @@ class NoInput(Endpoint):
             for_rotate=True,
         )
         if self.revoke_callable:
-            self.di.call_function(
-                self.revoke_callable,
-                **new_payload,
-                payload=new_payload,
-                id_to_delete=payload.get(self.id_column_name),
-            )
+            try:
+                self.di.call_function(
+                    self.revoke_callable,
+                    **new_payload,
+                    payload=new_payload,
+                    id_to_delete=old_id,
+                )
+            except Exception as e:
+                # The new credential already exists, so hand it to Akeyless rather than losing it.  Only the
+                # exception class is logged: vendor errors can carry secrets.
+                self.logger.error(
+                    "Revoking the old credential failed after rotation (%s); it may still be active",
+                    type(e).__name__,
+                )
 
-        return input_output.respond({"payload": json.dumps(new_payload)})
+        return input_output.respond({"payload": json.dumps(new_payload)}, 200)
 
     def matches_request(self, input_output: InputOutput, allow_partial=False) -> bool:
         """
@@ -607,6 +626,8 @@ class NoInput(Endpoint):
             payload = json.loads(request_json["payload"])
         except json.JSONDecodeError:
             raise clearskies.exceptions.ClientError("'payload' in JSON POST body was not a valid JSON string")
+        if not isinstance(payload, dict):
+            raise clearskies.exceptions.ClientError("'payload' in JSON POST body must be a serialized JSON object")
         return payload
 
     def get_ids(self, input_output: InputOutput) -> list[str]:
