@@ -34,8 +34,13 @@ class NoInput(Endpoint, loggable.Loggable):
     by these endpoints.  The expectation is that the actual custom producer webhooks you manage with this
     module are fully stateless.  This simplifies both management and security - since they have no access on
     their own and rely exclusively on credentials provided by Akeyless when called, there's no risk of
-    escalation of privileges or AuthN/AuthZ bypass.  In fact, AuthN/AuthZ become substantially less important
-    all together.
+    escalation of privileges.
+
+    AuthN still matters though: the endpoints default to `Public()`, so anyone who can reach them can send
+    their own payload and make your server call out from its network position.  In production, set
+    `authentication` to `AkeylessProducerAuthentication` with `expected_account_id` and
+    `allowlist_access_ids`, so only your own Akeyless account and gateways are accepted (plus the
+    `p-custom` dry-run access ID, unless you set `allow_dry_run=False`).
 
     Managing producers and rotators boils down to three actions: creating new credentials, revoking old ones,
     and rotating current ones.  This endpoint supports that by allowing you to provide a callable for each action.
@@ -110,7 +115,7 @@ class NoInput(Endpoint, loggable.Loggable):
             f"https://example.com/oauth/rotate",
             headers={
                 "content-type": "application/json",
-                "Authorization": f"Bearer ${jwt}",
+                "Authorization": f"Bearer {jwt}",
             },
         )
 
@@ -157,13 +162,14 @@ class NoInput(Endpoint, loggable.Loggable):
     my_producers = clearskies.EndpointGroup([
         clearskies_akeyless_custom_producer.endpoints.NoInput(
             url="/vendor_1",
-            create=some_callable,
-            revoke=some_other_callable,
+            create_callable=some_callable,
+            revoke_callable=some_other_callable,
+            id_column_name="username",
         ),
         clearskies_akeyless_custom_producer.endpoints.NoInput(
             url="/vendor_2",
-            create=next_callable,
-            rotate=another_callable,,
+            create_callable=next_callable,
+            rotate_callable=another_callable,
         ),
     ])
     ```
@@ -191,6 +197,10 @@ class NoInput(Endpoint, loggable.Loggable):
     Therefore, you don't have to set the `id_column_name` on the endpoint.  In this case the revoke callable
     will never be called.  Note that leaving out the id_column_name also has implications for auditing,
     but not all temporary credentials have an option for providing a unique id, so :shrug:.
+
+    If you do set `id_column_name`, make sure the returned credential always contains that key.  If it is
+    missing the request fails after your callable has already created the credential, and Akeyless never
+    learns its id, so it can't revoke it later.
 
     Finally, this may get called during a rotation operation.  Not all vendors directly support credential
     rotation, in which case the endpoint will still make a rotation happen by creating a new credential
@@ -799,16 +809,15 @@ class NoInput(Endpoint, loggable.Loggable):
         ```
         """
         base_url = self.url.strip("/")
-        if not base_url:
-            return []
+        label = base_url or "the custom producer"
 
         requests: list[Request] = []
         if self.create_callable:
             requests.append(
                 Request(
-                    description=f"Create credentials for {base_url}",
+                    description=f"Create credentials for {label}",
                     request_methods=["POST"],
-                    relative_path=f"{base_url}/sync/create",
+                    relative_path=f"{base_url}/sync/create".strip("/"),
                     root_properties=self._request_body(
                         self._base_request_body_properties(),
                         required=["payload"],
@@ -823,9 +832,9 @@ class NoInput(Endpoint, loggable.Loggable):
         if self.revoke_callable:
             requests.append(
                 Request(
-                    description=f"Revoke credentials for {base_url}",
+                    description=f"Revoke credentials for {label}",
                     request_methods=["POST"],
-                    relative_path=f"{base_url}/sync/revoke",
+                    relative_path=f"{base_url}/sync/revoke".strip("/"),
                     root_properties=self._request_body(
                         {
                             **self._base_request_body_properties(),
@@ -851,9 +860,9 @@ class NoInput(Endpoint, loggable.Loggable):
         if self.rotate_callable or self.create_callable:
             requests.append(
                 Request(
-                    description=f"Rotate credentials for {base_url}",
+                    description=f"Rotate credentials for {label}",
                     request_methods=["POST"],
-                    relative_path=f"{base_url}/sync/rotate",
+                    relative_path=f"{base_url}/sync/rotate".strip("/"),
                     root_properties=self._request_body(
                         self._base_request_body_properties(),
                         required=["payload"],

@@ -43,7 +43,7 @@ class WithInput(NoInput):
         requested_scope = columns.String()
 
 
-    def create(client_id, client_secret, scopes, allowed_scopes, requested_scope, requests):
+    def create(client_id, client_secret, scopes, allowed_scopes, requests, requested_scope=None):
         if requested_scope:
             if requested_scope not in allowed_scopes:
                 raise clearskies.exceptions.ClientError(
@@ -71,8 +71,8 @@ class WithInput(NoInput):
         return response.json()
 
 
-    def rotate(client_id, client_secret, requests):
-        jwt = create(client_id, client_secret, requests)["access_token"]
+    def rotate(client_id, client_secret, scopes, allowed_scopes, requests):
+        jwt = create(client_id, client_secret, scopes, allowed_scopes, requests)["access_token"]
 
         # of course, the details of a rotate request vary wildly from vendor-to-vendor, so this is just
         # a basic placeholder.
@@ -80,7 +80,7 @@ class WithInput(NoInput):
             f"https://example.com/oauth/rotate",
             headers={
                 "content-type": "application/json",
-                "Authorization": f"Bearer ${jwt}",
+                "Authorization": f"Bearer {jwt}",
             },
         )
 
@@ -98,12 +98,14 @@ class WithInput(NoInput):
         return {
             "client_id": client_id,
             "client_secret": new_client_secret,
+            "scopes": scopes,
+            "allowed_scopes": allowed_scopes,
         }
 
 
     # Finally, just wrap it all up in the Endpoint and attach it to the appropriate context
     wsgi = clearskies.contexts.WsgiRef(
-        clearskies_akeyless_custom_producer.endpoints.NoInput(
+        clearskies_akeyless_custom_producer.endpoints.WithInput(
             create_callable=create,
             rotate_callable=rotate,
             payload_schema=ClientCredentials,
@@ -263,7 +265,7 @@ class WithInput(NoInput):
         input_property_schema = self._string_object_property("Serialized JSON input", input_object_properties)
 
         for request in requests:
-            if request.relative_path.endswith("/sync/create"):
+            if ("/" + request.relative_path).endswith("/sync/create"):
                 request.root_properties = self._request_body(
                     {
                         **self._base_request_body_properties(),

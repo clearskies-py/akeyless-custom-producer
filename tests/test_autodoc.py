@@ -144,3 +144,19 @@ def test_with_input_documentation_without_input_schema_has_no_input() -> None:
     docs_by_path = {request.relative_path: request for request in endpoint.documentation()}
 
     assert "input" not in _request_schema(docs_by_path["example/sync/create"])["properties"]
+
+
+def test_no_input_documentation_without_url_uses_bare_sync_paths() -> None:
+    endpoint = NoInput(create_callable=_dummy_create)
+
+    relative_paths = {request.relative_path for request in endpoint.documentation()}
+
+    assert relative_paths == {"sync/create", "sync/rotate"}
+
+
+def test_with_input_documentation_without_url_includes_input() -> None:
+    endpoint = WithInput(create_callable=_dummy_create, input_schema=_InputSchema)
+
+    docs_by_path = {request.relative_path: request for request in endpoint.documentation()}
+
+    assert "input" in _request_schema(docs_by_path["sync/create"])["properties"]

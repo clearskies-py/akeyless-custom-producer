@@ -77,9 +77,13 @@ class AkeylessProducerAuthentication(Authentication, InjectableProperties, logga
     ```python
     authentication = clearskies_akeyless_custom_producer.authentication.AkeylessProducerAuthentication(
         expected_item_name="/custom-producer-oauth",
+        expected_account_id="acc-0000000000",
         allowlist_access_ids=["p-prod-gateway"],
     )
     ```
+
+    Without `expected_account_id` and `allowlist_access_ids`, a valid token from *any* Akeyless account
+    is accepted.
 
     ### With multiple allowed gateways:
 
