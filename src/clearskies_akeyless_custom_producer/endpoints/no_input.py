@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import json
-import logging
 from typing import Any, Callable, cast
 
 import clearskies.configs
 import clearskies.exceptions
+from clearskies import loggable
 from clearskies.authentication import Authentication, Authorization, Public
 from clearskies.autodoc.request import Request
 from clearskies.autodoc.response import Response
@@ -15,10 +15,8 @@ from clearskies.functional import routing
 from clearskies.input_outputs import InputOutput
 from clearskies.schema import Schema
 
-logger = logging.getLogger(__name__)
 
-
-class NoInput(Endpoint):
+class NoInput(Endpoint, loggable.Loggable):
     """
     The necessary endpoints for a custom producer (or rotator) that does not accept any input from the client.
 
@@ -582,7 +580,7 @@ class NoInput(Endpoint):
             except Exception as e:
                 # The new credential already exists, so hand it to Akeyless rather than losing it.  Only the
                 # exception class is logged: vendor errors can carry secrets.
-                logger.error(
+                self.logger.error(
                     "Revoking the old credential failed after rotation (%s); it may still be active",
                     type(e).__name__,
                 )
