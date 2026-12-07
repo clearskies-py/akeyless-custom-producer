@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 from typing import TYPE_CHECKING, Any, Callable, cast
 
 from clearskies import configs, decorators, loggable
@@ -13,8 +12,6 @@ from clearskies.exceptions import Authentication as AuthenticationException
 
 if TYPE_CHECKING:
     from clearskies.input_outputs.input_output import InputOutput
-
-logger = logging.getLogger(__name__)
 
 
 class AkeylessProducerAuthentication(Authentication, InjectableProperties, loggable.Loggable):
@@ -230,7 +227,6 @@ class AkeylessProducerAuthentication(Authentication, InjectableProperties, logga
                 jwt_claims = json.loads(raw_payload_bytes)
             else:
                 jwt_claims = json.loads(cast(bytes, raw_payload_bytes).decode("utf-8"))
-            self.logger.debug("Decoded JWT payload: %s", jwt_claims)
 
             # Try common claim names for access_id
             for key in ["access_id", "aid", "client_id", "sub"]:
@@ -261,8 +257,6 @@ class AkeylessProducerAuthentication(Authentication, InjectableProperties, logga
             return access_id, account_id
         except AuthenticationException:
             raise
-        except ImportError as e:
-            raise AuthenticationException("JWT decoding requires jwcrypto. Install with: pip install 'jwcrypto'") from e
         except Exception as e:
             raise AuthenticationException(f"Failed to decode token: {e}") from e
 
@@ -295,7 +289,7 @@ class AkeylessProducerAuthentication(Authentication, InjectableProperties, logga
         try:
             auth_data = self._validate_with_akeyless(token, extracted_access_id)
         except Exception as e:
-            logger.error("Akeyless validation failed: %s", str(e))
+            self.logger.error("Akeyless validation failed: %s", str(e))
             raise AuthenticationException("Token validation failed") from e
 
         # Check allowlist if configured
