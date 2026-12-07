@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from typing import Any, Callable, cast
 
 import clearskies.configs
@@ -326,6 +327,7 @@ class NoInput(Endpoint, loggable.Loggable):
             self.id_column_name = id_column_name
         self.authentication = authentication
         self.authorization = authorization
+        self._validation_lock = threading.Lock()
         super().__init__()
 
         # if revoke_callable is set and id_column_name isn't, then we have a problem.
@@ -386,23 +388,36 @@ class NoInput(Endpoint, loggable.Loggable):
 
         if self.payload_schema:
             # The top-level error handler will wrap things in a standard clearskies response, but we just want
-            # to return plain text, so well catch expected exceptions
-            try:
-                self.writeable_column_names = list(self.payload_schema.get_columns().keys())
-                self.validate_input_against_schema(
-                    payload,
-                    input_output,
-                    self.payload_schema,
-                )
-            except clearskies.exceptions.InputErrors as e:
-                return input_output.respond(", ".join([f"{key}: {value}" for (key, value) in e.errors.items()]), 400)
+            # to return plain text
+            errors = self.schema_errors(payload, input_output, self.payload_schema)
+            if errors:
+                return input_output.respond(errors, 400)
 
         try:
             return method_to_execute(input_output, payload)
         except clearskies.exceptions.ClientError as e:
             return input_output.respond(str(e), 400)
         except clearskies.exceptions.InputErrors as e:
-            return input_output.respond(", ".join([f"{key}: {value}" for (key, value) in e.errors.items()]), 400)
+            return input_output.respond(self.format_input_errors(e), 400)
+
+    def schema_errors(self, data: dict[str, Any], input_output: InputOutput, schema: type[Schema]) -> str:
+        """
+        Validate `data` against `schema` and return the errors as plain text, or an empty string when valid.
+
+        The clearskies validator reads `writeable_column_names` from the endpoint, which is shared by every
+        request, so setting it and validating happen under a lock.
+        """
+        with self._validation_lock:
+            self.writeable_column_names = list(schema.get_columns().keys())
+            try:
+                self.validate_input_against_schema(data, input_output, schema)
+            except clearskies.exceptions.InputErrors as e:
+                return self.format_input_errors(e)
+        return ""
+
+    def format_input_errors(self, e: clearskies.exceptions.InputErrors) -> str:
+        """Turn input errors into the plain text error message returned to Akeyless."""
+        return ", ".join([f"{key}: {value}" for (key, value) in e.errors.items()])
 
     def create(self, input_output: InputOutput, payload: dict[str, Any]) -> Any:
         """
