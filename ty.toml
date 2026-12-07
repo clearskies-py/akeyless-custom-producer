@@ -22,12 +22,12 @@ exclude = [
 # These rules enforce strict type checking
 invalid-argument-type = "error"
 invalid-assignment = "error"
-invalid-return-type = "error"
+invalid-explicit-return = "error"
 missing-argument = "error"
 too-many-positional-arguments = "error"
 unknown-argument = "error"
-unresolved-attribute = "error"
-unresolved-import = "error"
+missing-attribute = "error"
+import-not-found = "error"
 unresolved-reference = "error"
 
 # Equivalent to warn_unused_ignores = true
