@@ -109,7 +109,7 @@ def test_no_input_revoke_docs_require_ids() -> None:
     assert ids_schema["items"]["type"] == "string"
 
 
-def test_with_input_documentation_create_and_rotate_include_input_schema_hints() -> None:
+def test_with_input_documentation_create_includes_input_schema_hints() -> None:
     endpoint = WithInput(
         url="example",
         create_callable=_dummy_create,
@@ -125,20 +125,22 @@ def test_with_input_documentation_create_and_rotate_include_input_schema_hints()
     create_schema = _request_schema(create_request)
     rotate_schema = _request_schema(rotate_request)
     create_request_body = _request_body(create_request)
-    rotate_request_body = _request_body(rotate_request)
 
     create_input_schema = create_schema["properties"]["input"]
-    rotate_input_schema = rotate_schema["properties"]["input"]
 
     assert create_request_body["required"] is True
-    assert rotate_request_body["required"] is True
     assert create_schema["required"] == ["payload"]
-    assert rotate_schema["required"] == ["payload"]
+    assert "input" not in rotate_schema["properties"]
     assert create_input_schema["oneOf"][0]["type"] == "string"
-    assert rotate_input_schema["oneOf"][0]["type"] == "string"
     assert create_input_schema["oneOf"][1]["type"] == "object"
-    assert rotate_input_schema["oneOf"][1]["type"] == "object"
     assert set(create_input_schema["oneOf"][1]["properties"].keys()) == {"requested_scopes"}
-    assert set(rotate_input_schema["oneOf"][1]["properties"].keys()) == {"requested_scopes"}
     assert create_input_schema["oneOf"][1]["properties"]["requested_scopes"]["type"] == "array"
     assert create_input_schema["oneOf"][1]["properties"]["requested_scopes"]["items"]["type"] == "string"
+
+
+def test_with_input_documentation_without_input_schema_has_no_input() -> None:
+    endpoint = WithInput(url="example", create_callable=_dummy_create)
+
+    docs_by_path = {request.relative_path: request for request in endpoint.documentation()}
+
+    assert "input" not in _request_schema(docs_by_path["example/sync/create"])["properties"]

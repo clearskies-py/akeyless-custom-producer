@@ -117,14 +117,12 @@ class WithInput(NoInput):
     _descriptor_config_map = None
 
     """
-    A schema to describe the allowed input payload.
+    A schema to describe the allowed client input.
 
-    While optional, this is strongly encouraged.  When the endpoints are invoked they will check the
-    provided payload against this schema and returned a detailed error message if they don't match.
-    When you first create a custom producer in Akeyless, it will always do a "dry run" against
-    the create endpoint, which means that you will immediately find out if you have made a mistake
-    when configuring your payload.  Hence, setting this makes debugging much easier and finds mistakes
-    immediately, rather than when you try to use the producer.
+    The `input` comes from the user requesting a secret and is merged on top of the stored payload, so
+    only the columns in this schema are accepted.  Without an `input_schema`, any non-empty `input` is
+    rejected.  When the endpoints are invoked they will check the provided input against this schema and
+    return a detailed error message if they don't match.
     """
     input_schema = clearskies.configs.Schema(default=None)
 
@@ -204,18 +202,16 @@ class WithInput(NoInput):
         except clearskies.exceptions.ClientError as e:
             return input_output.respond(str(e), 400)
 
+        # Input comes from the user requesting a secret and is merged over the stored payload, so only
+        # keys allowed by an input_schema may get through.
         if self.input_schema:
-            # The top-level error handler will wrap things in a standard clearskies response, but we just want
-            # to return plain text, so well catch expected exceptions
-            try:
-                self.writeable_column_names = list(self.input_schema.get_columns().keys())
-                self.validate_input_against_schema(
-                    input,
-                    input_output,
-                    self.input_schema,
-                )
-            except clearskies.exceptions.InputErrors as e:
-                return input_output.respond(", ".join([f"{key}: {value}" for (key, value) in e.errors.items()]), 400)
+            errors = self.schema_errors(input, input_output, self.input_schema)
+            if errors:
+                return input_output.respond(errors, 400)
+        elif input:
+            return input_output.respond(
+                "'input' was provided, but this endpoint has no input_schema, so it does not accept input", 400
+            )
 
         payload = {**payload, **input}
         return super().create(input_output, payload)
@@ -245,9 +241,11 @@ class WithInput(NoInput):
         """
         Extend endpoint autodoc definitions to include the optional `input` field.
 
-        This updates the create and rotate requestBody schemas so generated docs describe both:
+        This updates the create requestBody schema so generated docs describe both:
         - required serialized `payload`
         - optional `input` with schema hints from `input_schema`
+
+        Rotate and revoke do not read `input`, so their docs stay unchanged.
 
         Example:
         ```python
@@ -257,11 +255,15 @@ class WithInput(NoInput):
         ```
         """
         requests = super().documentation()
+        if not self.input_schema:
+            # without an input_schema, any non-empty input is rejected
+            return requests
+
         input_object_properties = self._schema_hint_properties(self.input_schema)
         input_property_schema = self._string_object_property("Serialized JSON input", input_object_properties)
 
         for request in requests:
-            if request.relative_path.endswith("/sync/create") or request.relative_path.endswith("/sync/rotate"):
+            if request.relative_path.endswith("/sync/create"):
                 request.root_properties = self._request_body(
                     {
                         **self._base_request_body_properties(),
